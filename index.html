@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ナイトレイン 名前の伏字チェッカー</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #eef0f5; --panel: #ffffff; --ink: #1b2033; --sub: #5a6178;
+    --line: #c3c8d8; --gold: #8a6a1f; --hit: #b3263e; --hitbg: #f8dde2;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #101526; --panel: #1a2138; --ink: #e8e6df; --sub: #9aa3bd;
+      --line: #353e5e; --gold: #d9b86a; --hit: #ff7a8c; --hitbg: #4a1f30;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 32px 16px; background: var(--bg); color: var(--ink);
+    font-family: "Hiragino Sans", "Yu Gothic UI", Meiryo, sans-serif; line-height: 1.7;
+  }
+  main { max-width: 640px; margin: 0 auto; }
+  h1 { font-size: 1.4rem; margin: 0 0 4px; }
+  p { margin: 0; color: var(--sub); font-size: .9rem; }
+  label { display: block; margin: 24px 0 6px; font-weight: bold; }
+  input[type="text"] {
+    width: 100%; padding: 12px 14px; font: 1.4rem Consolas, Menlo, monospace;
+    color: var(--ink); background: var(--panel); border: 2px solid var(--line); border-radius: 6px;
+  }
+  input:focus-visible { outline: 3px solid var(--gold); outline-offset: 1px; }
+  .plate {
+    margin-top: 6px; padding: 20px 16px; min-height: 84px; text-align: center;
+    background: var(--panel); border-top: 3px double var(--gold); border-bottom: 3px double var(--gold);
+    font: 2rem Consolas, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere;
+  }
+  .plate mark { color: var(--hit); background: var(--hitbg); }
+  h2 { font-size: 1rem; margin: 24px 0 6px; }
+  #status { margin-top: 8px; font-weight: bold; color: var(--ink); }
+  #words { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+  #words li { padding: 2px 10px; border: 1px solid var(--hit); border-radius: 4px; font-family: Consolas, Menlo, monospace; white-space: pre; }
+  #loader { margin-top: 16px; padding: 12px; border: 1px dashed var(--line); border-radius: 6px; }
+  footer { margin-top: 32px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>ナイトレイン 名前の伏字チェッカー</h1>
+  <p>付けたい名前が、他のプレイヤーからどう見えるかを確認できます。</p>
+
+  <div id="loader" hidden>
+    <p>NGワード一覧を自動で読み込めませんでした。JSONファイルを選んでください。</p>
+    <input type="file" id="file" accept=".json,application/json">
+  </div>
+
+  <label for="name">プレイヤー名(半角英数字・記号、16文字まで)</label>
+  <input type="text" id="name" maxlength="16" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Nightreign">
+
+  <h2>他のプレイヤーからの見え方</h2>
+  <div class="plate" id="masked" aria-live="polite"></div>
+
+  <h2>伏字になる場所</h2>
+  <div class="plate" id="marked"></div>
+
+  <div id="status" aria-live="polite">NGワード一覧を読み込み中…</div>
+  <ul id="words"></ul>
+
+  <footer><p>大文字と小文字を区別しない部分一致で判定しています。実際のゲーム内の表示と異なる場合があります。</p></footer>
+</main>
+
+<script>
+  // NGワード一覧(小文字化・重複除去済み)
+  let ngWords = [];
+
+  const $ = (id) => document.getElementById(id);
+
+  // JSON配列 [{ ID, Text }] からNGワード一覧を作る
+  function setWords(data) {
+    // 前後の空白(ノーブレークスペース含む)は取り除く
+    const list = data.map((x) => String(x.Text).trim().toLowerCase()).filter((w) => w.length > 0);
+    ngWords = [...new Set(list)];
+    $("loader").hidden = true;
+    update();
+  }
+
+  // 名前を判定し、伏字にする位置と一致した単語を返す
+  function check(name) {
+    // 英大文字だけを小文字化する(文字数がずれないようにするため)
+    const lower = name.replace(/[A-Z]/g, (c) => c.toLowerCase());
+    const hit = new Array(name.length).fill(false);
+    const found = [];
+
+    for (const word of ngWords) {
+      let pos = lower.indexOf(word);
+      if (pos !== -1) found.push(word);
+      // 重なった一致もすべて伏字にする
+      while (pos !== -1) {
+        hit.fill(true, pos, pos + word.length);
+        pos = lower.indexOf(word, pos + 1);
+      }
+    }
+    return { hit, found };
+  }
+
+  // 画面を更新する
+  function update() {
+    const name = $("name").value;
+    const { hit, found } = check(name);
+    const chars = name.split("");
+
+    $("masked").textContent = chars.map((c, i) => (hit[i] ? "*" : c)).join("");
+
+    // 伏字になる範囲をまとめてハイライトする
+    $("marked").textContent = "";
+    for (let i = 0; i < chars.length; ) {
+      let j = i;
+      while (j < chars.length && hit[j] === hit[i]) j++;
+      const node = document.createElement(hit[i] ? "mark" : "span");
+      node.textContent = name.slice(i, j);
+      $("marked").appendChild(node);
+      i = j;
+    }
+
+    $("words").textContent = "";
+    for (const word of found) {
+      const li = document.createElement("li");
+      li.textContent = word;
+      $("words").appendChild(li);
+    }
+
+    if (ngWords.length === 0) {
+      // 一覧がない状態では「問題なし」と表示しない
+      $("masked").textContent = "";
+      $("marked").textContent = "";
+      $("status").textContent = "NGワード一覧が読み込まれていません。";
+    } else if (name === "") {
+      $("status").textContent = `名前を入力してください(NGワード ${ngWords.length} 件)`;
+    } else if (/[^\x20-\x7e]/.test(name)) {
+      $("status").textContent = "半角英数字・記号以外の文字が含まれています。";
+    } else if (found.length === 0) {
+      $("status").textContent = "伏字になる部分はありません。";
+    } else {
+      $("status").textContent = `${found.length} 件のNGワードに一致しました`;
+    }
+  }
+
+  $("name").addEventListener("input", update);
+
+  // 手動でJSONを選択した場合の読み込み
+  $("file").addEventListener("change", async (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    try {
+      setWords(JSON.parse(await file.text()));
+    } catch {
+      $("status").textContent = "読み込みに失敗しました。JSONの形式を確認してください。";
+    }
+  });
+
+  // 同じフォルダの words.json を自動で読み込む
+  fetch("words.json")
+    .then((res) => {
+      if (!res.ok) throw new Error("Failed to load words.json");
+      return res.json();
+    })
+    .then(setWords)
+    .catch(() => {
+      if (ngWords.length > 0) return;
+      $("loader").hidden = false;
+      update();
+    });
+</script>
+</body>
+</html>
